@@ -1,0 +1,102 @@
+environment: development
+public:
+  address: ":8080"
+  max_header_bytes: 1048576
+  read_header_timeout: 5s
+  read_timeout: 30s
+  write_timeout: 60s
+  idle_timeout: 120s
+admin:
+  enabled: true
+  address: "127.0.0.1:9090"
+  token_hash: "${EDGEFLOW_ADMIN_TOKEN_HASH}"
+  max_request_bytes: 1048576
+  rate_limit:
+    requests_per_second: 10
+    burst: 20
+metrics:
+  enabled: true
+logging:
+  level: info
+shutdown_timeout: 15s
+trusted_proxies:
+  - "127.0.0.1/32"
+backend_pools:
+  - id: app
+    strategy: round_robin
+    max_idle_connections: 100
+    max_connections_per_host: 100
+    idle_connection_timeout: 90s
+    dial_timeout: 5s
+    tls_handshake_timeout: 5s
+    response_header_timeout: 20s
+    targets:
+      - id: app-1
+        url: "http://127.0.0.1:3000"
+        weight: 1
+        enabled: true
+    health_check:
+      enabled: true
+      path: /health
+      method: GET
+      interval: 10s
+      timeout: 2s
+      expected_statuses: [200]
+      consecutive_failures: 2
+      consecutive_successes: 1
+      jitter: 500ms
+routes:
+  - id: api
+    enabled: true
+    hosts: ["localhost"]
+    path_prefix: /api
+    strip_prefix: /api
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE"]
+    priority: 10
+    backend_pool: app
+    timeout: 20s
+    auth_policy: public
+    rate_limit_policy: default
+    retry_policy: standard
+    circuit_breaker_policy: default
+    request_body_limit: 10485760
+    response_body_limit: 0
+    websocket: true
+rate_limits:
+  - id: default
+    scope: client_ip
+    requests_per_second: 100
+    burst: 200
+    max_identities: 10000
+    idle_expiration: 5m
+    rejection_status: 429
+    response_headers: true
+retry_policies:
+  - id: standard
+    max_attempts: 2
+    initial_delay: 50ms
+    max_delay: 500ms
+    multiplier: 2
+    jitter: 25ms
+    retry_statuses: [502, 503, 504]
+    retry_transport_errors: true
+    retry_unsafe_methods: false
+    body_buffer_limit: 1048576
+circuit_breakers:
+  - id: default
+    scope: target
+    minimum_request_volume: 10
+    failure_threshold: 0.5
+    observation_window: 30s
+    open_duration: 20s
+    half_open_request_limit: 2
+    successes_required: 2
+auth:
+  api_key_header: X-API-Key
+  api_keys: []
+  jwt:
+    allowed_algorithms: ["HS256"]
+    clock_skew: 30s
+    hmac_keys: []
+    jwks:
+      enabled: false
