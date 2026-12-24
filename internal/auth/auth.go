@@ -27,17 +27,17 @@ import (
 )
 
 type Identity struct {
-	Type string
-	Subject string
-	KeyID string
+	Type              string
+	Subject           string
+	KeyID             string
 	RateLimitIdentity string
-	Claims map[string]string
+	Claims            map[string]string
 }
 
 type Manager struct {
-	cfg config.AuthConfig
+	cfg     config.AuthConfig
 	apiKeys map[string]config.APIKeyConfig
-	jwks *JWKS
+	jwks    *JWKS
 }
 
 func New(cfg config.AuthConfig) (*Manager, error) {
@@ -200,10 +200,10 @@ func ForwardIdentityHeaders(h http.Header, id *Identity, claimHeaders map[string
 }
 
 type JWKS struct {
-	cfg config.JWKSConfig
-	mu sync.Mutex
+	cfg     config.JWKSConfig
+	mu      sync.Mutex
 	expires time.Time
-	keys map[string]any
+	keys    map[string]any
 }
 
 func NewJWKS(cfg config.JWKSConfig) (*JWKS, error) {
@@ -313,10 +313,10 @@ func (j *JWKS) refresh(ctx context.Context) error {
 func parseJWK(raw []byte) (any, error) {
 	var jwk struct {
 		KTY string `json:"kty"`
-		N string `json:"n"`
-		E string `json:"e"`
-		X string `json:"x"`
-		Y string `json:"y"`
+		N   string `json:"n"`
+		E   string `json:"e"`
+		X   string `json:"x"`
+		Y   string `json:"y"`
 		CRV string `json:"crv"`
 	}
 	if err := json.Unmarshal(raw, &jwk); err != nil {

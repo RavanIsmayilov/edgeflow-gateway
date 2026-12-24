@@ -3,8 +3,8 @@ package proxy
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -42,7 +42,7 @@ type Handler struct {
 type statusWriter struct {
 	http.ResponseWriter
 	status int
-	bytes int64
+	bytes  int64
 }
 
 func New(rt Runtime) *Handler {
@@ -198,15 +198,15 @@ func transportFor(p config.BackendPoolConfig) http.RoundTripper {
 		tlsCfg.ServerName = p.TLS.ServerName
 	}
 	return &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
-		DialContext: dialer.DialContext,
-		MaxIdleConns: p.MaxIdleConnections,
-		MaxIdleConnsPerHost: p.MaxIdleConnections,
-		MaxConnsPerHost: p.MaxConnectionsPerHost,
-		IdleConnTimeout: p.IdleConnectionTimeout,
-		TLSHandshakeTimeout: p.TLSHandshakeTimeout,
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           dialer.DialContext,
+		MaxIdleConns:          p.MaxIdleConnections,
+		MaxIdleConnsPerHost:   p.MaxIdleConnections,
+		MaxConnsPerHost:       p.MaxConnectionsPerHost,
+		IdleConnTimeout:       p.IdleConnectionTimeout,
+		TLSHandshakeTimeout:   p.TLSHandshakeTimeout,
 		ResponseHeaderTimeout: p.ResponseHeaderTimeout,
-		TLSClientConfig: tlsCfg,
+		TLSClientConfig:       tlsCfg,
 	}
 }
 

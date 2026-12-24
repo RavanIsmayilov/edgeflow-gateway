@@ -17,7 +17,7 @@ import (
 
 type Manager struct {
 	cancel context.CancelFunc
-	done chan struct{}
+	done   chan struct{}
 }
 
 func Start(c *config.Compiled, pools map[string]*lb.Pool, log *slog.Logger) *Manager {

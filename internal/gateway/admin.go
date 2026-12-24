@@ -28,17 +28,17 @@ func (g *Gateway) adminHandler() http.Handler {
 		out := make([]map[string]any, 0, len(s.compiled.Routes))
 		for _, route := range s.compiled.Routes {
 			out = append(out, map[string]any{
-				"id": route.ID,
-				"enabled": route.Enabled,
-				"hosts": route.Hosts,
-				"exact_path": route.ExactPath,
-				"path_prefix": route.PathPrefix,
-				"methods": route.Methods,
-				"priority": route.Priority,
-				"backend_pool": route.BackendPool,
-				"auth_policy": route.AuthPolicy,
-				"rate_limit_policy": route.RateLimitPolicy,
-				"retry_policy": route.RetryPolicy,
+				"id":                     route.ID,
+				"enabled":                route.Enabled,
+				"hosts":                  route.Hosts,
+				"exact_path":             route.ExactPath,
+				"path_prefix":            route.PathPrefix,
+				"methods":                route.Methods,
+				"priority":               route.Priority,
+				"backend_pool":           route.BackendPool,
+				"auth_policy":            route.AuthPolicy,
+				"rate_limit_policy":      route.RateLimitPolicy,
+				"retry_policy":           route.RetryPolicy,
 				"circuit_breaker_policy": route.CircuitBreakerPolicy,
 			})
 		}

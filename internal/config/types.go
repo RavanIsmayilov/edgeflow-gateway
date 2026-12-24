@@ -39,9 +39,9 @@ type TLSConfig struct {
 	ClientCAFile     string   `yaml:"client_ca_file"`
 	RequireClientTLS bool     `yaml:"require_client_tls"`
 	CustomCAFile     string   `yaml:"custom_ca_file"`
-	ClientCertFile    string   `yaml:"client_cert_file"`
-	ClientKeyFile     string   `yaml:"client_key_file"`
-	ServerName        string   `yaml:"server_name"`
+	ClientCertFile   string   `yaml:"client_cert_file"`
+	ClientKeyFile    string   `yaml:"client_key_file"`
+	ServerName       string   `yaml:"server_name"`
 	AllowedHosts     []string `yaml:"allowed_hosts"`
 }
 
@@ -63,7 +63,7 @@ type LoggingConfig struct {
 }
 
 type ReloadConfig struct {
-	PollEnabled bool          `yaml:"poll_enabled"`
+	PollEnabled  bool          `yaml:"poll_enabled"`
 	PollInterval time.Duration `yaml:"poll_interval"`
 	Debounce     time.Duration `yaml:"debounce"`
 }
@@ -119,17 +119,17 @@ type TargetConfig struct {
 }
 
 type HealthCheckConfig struct {
-	Enabled              bool          `yaml:"enabled"`
-	Path                 string        `yaml:"path"`
-	Method               string        `yaml:"method"`
-	Interval             time.Duration `yaml:"interval"`
-	Timeout              time.Duration `yaml:"timeout"`
-	ExpectedStatuses     []int         `yaml:"expected_statuses"`
-	BodyContains         string        `yaml:"body_contains"`
-	ConsecutiveFailures  int           `yaml:"consecutive_failures"`
-	ConsecutiveSuccesses int           `yaml:"consecutive_successes"`
-	Jitter               time.Duration `yaml:"jitter"`
-	StartupGrace         time.Duration `yaml:"startup_grace"`
+	Enabled              bool              `yaml:"enabled"`
+	Path                 string            `yaml:"path"`
+	Method               string            `yaml:"method"`
+	Interval             time.Duration     `yaml:"interval"`
+	Timeout              time.Duration     `yaml:"timeout"`
+	ExpectedStatuses     []int             `yaml:"expected_statuses"`
+	BodyContains         string            `yaml:"body_contains"`
+	ConsecutiveFailures  int               `yaml:"consecutive_failures"`
+	ConsecutiveSuccesses int               `yaml:"consecutive_successes"`
+	Jitter               time.Duration     `yaml:"jitter"`
+	StartupGrace         time.Duration     `yaml:"startup_grace"`
 	ProtectedHeaders     map[string]string `yaml:"protected_headers"`
 }
 
@@ -165,7 +165,7 @@ type CircuitBreakerConfig struct {
 	FailureThreshold     float64       `yaml:"failure_threshold"`
 	ObservationWindow    time.Duration `yaml:"observation_window"`
 	OpenDuration         time.Duration `yaml:"open_duration"`
-	HalfOpenRequestLimit  int           `yaml:"half_open_request_limit"`
+	HalfOpenRequestLimit int           `yaml:"half_open_request_limit"`
 	SuccessesRequired    int           `yaml:"successes_required"`
 }
 
@@ -181,19 +181,19 @@ type HeaderPolicyConfig struct {
 }
 
 type CORSConfig struct {
-	ID                 string        `yaml:"id"`
-	AllowedOrigins     []string      `yaml:"allowed_origins"`
-	AllowedMethods     []string      `yaml:"allowed_methods"`
-	AllowedHeaders     []string      `yaml:"allowed_headers"`
-	ExposedHeaders     []string      `yaml:"exposed_headers"`
-	AllowCredentials   bool          `yaml:"allow_credentials"`
-	MaxAge             time.Duration `yaml:"max_age"`
+	ID               string        `yaml:"id"`
+	AllowedOrigins   []string      `yaml:"allowed_origins"`
+	AllowedMethods   []string      `yaml:"allowed_methods"`
+	AllowedHeaders   []string      `yaml:"allowed_headers"`
+	ExposedHeaders   []string      `yaml:"exposed_headers"`
+	AllowCredentials bool          `yaml:"allow_credentials"`
+	MaxAge           time.Duration `yaml:"max_age"`
 }
 
 type AuthConfig struct {
-	APIKeyHeader string          `yaml:"api_key_header"`
-	APIKeys      []APIKeyConfig  `yaml:"api_keys"`
-	JWT          JWTConfig       `yaml:"jwt"`
+	APIKeyHeader string         `yaml:"api_key_header"`
+	APIKeys      []APIKeyConfig `yaml:"api_keys"`
+	JWT          JWTConfig      `yaml:"jwt"`
 }
 
 type APIKeyConfig struct {
@@ -201,19 +201,19 @@ type APIKeyConfig struct {
 	Hash              string     `yaml:"hash"`
 	Enabled           bool       `yaml:"enabled"`
 	AllowedRoutes     []string   `yaml:"allowed_routes"`
-	Expiration         *time.Time `yaml:"expiration"`
+	Expiration        *time.Time `yaml:"expiration"`
 	RateLimitIdentity string     `yaml:"rate_limit_identity"`
 }
 
 type JWTConfig struct {
-	Issuer            string        `yaml:"issuer"`
-	Audience          []string      `yaml:"audience"`
-	AllowedAlgorithms []string      `yaml:"allowed_algorithms"`
-	ClockSkew         time.Duration `yaml:"clock_skew"`
-	HMACKeys          []JWTKey      `yaml:"hmac_keys"`
-	RSAPublicKeys     []JWTKey      `yaml:"rsa_public_keys"`
-	ECDSAPublicKeys   []JWTKey      `yaml:"ecdsa_public_keys"`
-	JWKS              JWKSConfig    `yaml:"jwks"`
+	Issuer            string            `yaml:"issuer"`
+	Audience          []string          `yaml:"audience"`
+	AllowedAlgorithms []string          `yaml:"allowed_algorithms"`
+	ClockSkew         time.Duration     `yaml:"clock_skew"`
+	HMACKeys          []JWTKey          `yaml:"hmac_keys"`
+	RSAPublicKeys     []JWTKey          `yaml:"rsa_public_keys"`
+	ECDSAPublicKeys   []JWTKey          `yaml:"ecdsa_public_keys"`
+	JWKS              JWKSConfig        `yaml:"jwks"`
 	ForwardClaims     map[string]string `yaml:"forward_claims"`
 }
 
@@ -224,11 +224,11 @@ type JWTKey struct {
 }
 
 type JWKSConfig struct {
-	Enabled        bool          `yaml:"enabled"`
-	URL            string        `yaml:"url"`
-	AllowedHosts   []string      `yaml:"allowed_hosts"`
-	Timeout        time.Duration `yaml:"timeout"`
-	CacheTTL       time.Duration `yaml:"cache_ttl"`
-	ResponseLimit  int64         `yaml:"response_limit"`
-	NoRedirect     bool          `yaml:"no_redirect"`
+	Enabled       bool          `yaml:"enabled"`
+	URL           string        `yaml:"url"`
+	AllowedHosts  []string      `yaml:"allowed_hosts"`
+	Timeout       time.Duration `yaml:"timeout"`
+	CacheTTL      time.Duration `yaml:"cache_ttl"`
+	ResponseLimit int64         `yaml:"response_limit"`
+	NoRedirect    bool          `yaml:"no_redirect"`
 }

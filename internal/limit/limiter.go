@@ -10,15 +10,15 @@ import (
 )
 
 type Registry struct {
-	mu sync.Mutex
+	mu    sync.Mutex
 	items map[string]*entry
-	stop chan struct{}
+	stop  chan struct{}
 }
 
 type entry struct {
 	limiter *rate.Limiter
-	last time.Time
-	cfg config.RateLimitConfig
+	last    time.Time
+	cfg     config.RateLimitConfig
 }
 
 func NewRegistry() *Registry {

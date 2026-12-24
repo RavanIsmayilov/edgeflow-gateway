@@ -27,25 +27,25 @@ import (
 )
 
 type Gateway struct {
-	path string
-	log *slog.Logger
-	mu sync.Mutex
-	current atomic.Value
-	version atomic.Int64
+	path     string
+	log      *slog.Logger
+	mu       sync.Mutex
+	current  atomic.Value
+	version  atomic.Int64
 	reloadMu sync.Mutex
-	public *http.Server
-	admin *http.Server
+	public   *http.Server
+	admin    *http.Server
 }
 
 type Snapshot struct {
 	compiled *config.Compiled
-	auth *auth.Manager
-	limits *limit.Registry
-	pools map[string]*lb.Pool
+	auth     *auth.Manager
+	limits   *limit.Registry
+	pools    map[string]*lb.Pool
 	circuits map[string]*state.Circuit
-	health *health.Manager
-	metrics *metrics.Metrics
-	log *slog.Logger
+	health   *health.Manager
+	metrics  *metrics.Metrics
+	log      *slog.Logger
 }
 
 func New(path string, log *slog.Logger) (*Gateway, error) {
@@ -63,23 +63,23 @@ func (g *Gateway) Run(ctx context.Context) error {
 	s := g.snapshot()
 	cfg := s.compiled.Config
 	g.public = &http.Server{
-		Addr: cfg.Public.Address,
-		Handler: proxy.New(s),
+		Addr:              cfg.Public.Address,
+		Handler:           proxy.New(s),
 		ReadHeaderTimeout: cfg.Public.ReadHeaderTimeout,
-		ReadTimeout: cfg.Public.ReadTimeout,
-		WriteTimeout: cfg.Public.WriteTimeout,
-		IdleTimeout: cfg.Public.IdleTimeout,
-		MaxHeaderBytes: cfg.Public.MaxHeaderBytes,
+		ReadTimeout:       cfg.Public.ReadTimeout,
+		WriteTimeout:      cfg.Public.WriteTimeout,
+		IdleTimeout:       cfg.Public.IdleTimeout,
+		MaxHeaderBytes:    cfg.Public.MaxHeaderBytes,
 	}
 	if cfg.Admin.Enabled {
 		g.admin = &http.Server{
-			Addr: cfg.Admin.Address,
-			Handler: g.adminHandler(),
+			Addr:              cfg.Admin.Address,
+			Handler:           g.adminHandler(),
 			ReadHeaderTimeout: 5 * time.Second,
-			ReadTimeout: 10 * time.Second,
-			WriteTimeout: 10 * time.Second,
-			IdleTimeout: 30 * time.Second,
-			MaxHeaderBytes: 1 << 20,
+			ReadTimeout:       10 * time.Second,
+			WriteTimeout:      10 * time.Second,
+			IdleTimeout:       30 * time.Second,
+			MaxHeaderBytes:    1 << 20,
 		}
 		go func() {
 			if cfg.Admin.TLS.Enabled {
@@ -223,9 +223,9 @@ func stringsHasCircuit(c *state.Circuit, id string) bool {
 func (g *Gateway) Status() map[string]any {
 	s := g.snapshot()
 	return map[string]any{
-		"version": g.version.Load(),
-		"routes": len(s.compiled.Routes),
-		"pools": len(s.pools),
+		"version":     g.version.Load(),
+		"routes":      len(s.compiled.Routes),
+		"pools":       len(s.pools),
 		"state_scope": "in_process_per_replica",
 	}
 }

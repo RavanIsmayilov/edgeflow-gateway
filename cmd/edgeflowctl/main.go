@@ -72,7 +72,7 @@ func main() {
 		},
 	})
 	root.AddCommand(&cobra.Command{
-		Use: "keyhash [key]",
+		Use:  "keyhash [key]",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sum := sha256.Sum256([]byte(args[0]))

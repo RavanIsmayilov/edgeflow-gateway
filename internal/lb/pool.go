@@ -28,14 +28,14 @@ type Target struct {
 }
 
 type Pool struct {
-	ID       string
-	Strategy string
+	ID         string
+	Strategy   string
 	HashHeader string
-	targets  []*Target
-	byID     map[string]*Target
-	mu       sync.Mutex
-	next     int
-	ring     []*Target
+	targets    []*Target
+	byID       map[string]*Target
+	mu         sync.Mutex
+	next       int
+	ring       []*Target
 }
 
 func NewPool(cfg config.BackendPoolConfig) (*Pool, error) {
@@ -208,14 +208,14 @@ func (t *Target) Snapshot() map[string]any {
 		last = v.(string)
 	}
 	return map[string]any{
-		"id": t.ID,
-		"url": t.URL.Redacted(),
-		"enabled": t.enabled.Load(),
-		"healthy": t.healthy.Load(),
-		"draining": t.draining.Load(),
-		"active_requests": t.active.Load(),
-		"last_health_check": last,
+		"id":                    t.ID,
+		"url":                   t.URL.Redacted(),
+		"enabled":               t.enabled.Load(),
+		"healthy":               t.healthy.Load(),
+		"draining":              t.draining.Load(),
+		"active_requests":       t.active.Load(),
+		"last_health_check":     last,
 		"consecutive_successes": t.success.Load(),
-		"consecutive_failures": t.failure.Load(),
+		"consecutive_failures":  t.failure.Load(),
 	}
 }

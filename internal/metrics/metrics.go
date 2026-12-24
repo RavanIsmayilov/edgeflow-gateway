@@ -10,20 +10,20 @@ import (
 )
 
 type Metrics struct {
-	reg *prometheus.Registry
-	Requests *prometheus.CounterVec
-	Responses *prometheus.CounterVec
-	Duration *prometheus.HistogramVec
-	Active *prometheus.GaugeVec
+	reg              *prometheus.Registry
+	Requests         *prometheus.CounterVec
+	Responses        *prometheus.CounterVec
+	Duration         *prometheus.HistogramVec
+	Active           *prometheus.GaugeVec
 	UpstreamDuration *prometheus.HistogramVec
-	Retries *prometheus.CounterVec
-	RateRejected *prometheus.CounterVec
-	AuthFailures *prometheus.CounterVec
-	TargetHealth *prometheus.GaugeVec
-	CircuitState *prometheus.GaugeVec
-	Reloads *prometheus.CounterVec
-	ProxyErrors *prometheus.CounterVec
-	WebSockets *prometheus.CounterVec
+	Retries          *prometheus.CounterVec
+	RateRejected     *prometheus.CounterVec
+	AuthFailures     *prometheus.CounterVec
+	TargetHealth     *prometheus.GaugeVec
+	CircuitState     *prometheus.GaugeVec
+	Reloads          *prometheus.CounterVec
+	ProxyErrors      *prometheus.CounterVec
+	WebSockets       *prometheus.CounterVec
 }
 
 func New() *Metrics {
