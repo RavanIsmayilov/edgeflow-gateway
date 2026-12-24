@@ -16,3 +16,5 @@ edgeflow.local.yaml
 .DS_Store
 .idea/
 .vscode/
+deploy/compose/certs/
+.gitlab-ci-local/

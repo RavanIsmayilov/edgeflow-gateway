@@ -78,6 +78,26 @@ The default configuration exposes public traffic on `:8080`, the admin API on `1
 curl http://localhost:8080/api/health
 ```
 
+## Local Lab
+
+The lab runs the gateway with TLS in front of two TLS backends. It needs Docker, OpenSSL and Python 3.
+
+```bash
+scripts/lab.sh up      # create a private CA, certificates and an admin token, then start
+scripts/lab.sh smoke   # TLS, load balancing, failover, rate limit and reload checks
+scripts/lab.sh down
+```
+
+```text
+client --TLS--> gateway :8443 --TLS--> app-1, app-2   (internal network, Docker DNS)
+                gateway :9090 = admin API and metrics (token)
+```
+
+When a request fails, `scripts/netdiag.py URL` tells whether DNS, TCP, TLS or HTTP is broken.
+The [troubleshooting guide](docs/troubleshooting.md) covers the next steps.
+
+GitHub Actions and [GitLab CI](.gitlab-ci.yml) run the tests, the vulnerability checks and the same smoke test.
+
 ## Configuration
 
 The root [edgeflow.yaml](edgeflow.yaml) is a runnable development configuration. A second example is available at [examples/edgeflow.yaml](examples/edgeflow.yaml).
@@ -124,7 +144,7 @@ edgeflowctl keyhash "your-secret"
 
 ## Admin API
 
-The admin listener is independent from public traffic and requires a bearer token or `X-EdgeFlow-Admin-Token` header.
+The admin listener is independent from public traffic and requires a bearer token or `X-EdgeFlow-Admin-Token` header. Only `GET /health` and `GET /ready` work without a token, so that probes can use them.
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
@@ -157,6 +177,8 @@ internal/limit      In-memory rate limiting
 internal/metrics    Prometheus instrumentation
 internal/proxy      Routing and reverse proxy behavior
 internal/state      Circuit breaker state machine
+deploy/compose      Local lab configuration
+scripts             Lab, smoke test and network diagnosis
 examples            Example configuration
 ```
 

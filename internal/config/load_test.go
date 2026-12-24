@@ -16,7 +16,7 @@ routes:
 
 func TestShippedConfigsAreValid(t *testing.T) {
 	t.Setenv("EDGEFLOW_ADMIN_TOKEN_HASH", strings.Repeat("a", 64))
-	for _, path := range []string{"../../edgeflow.yaml", "../../examples/edgeflow.yaml"} {
+	for _, path := range []string{"../../edgeflow.yaml", "../../examples/edgeflow.yaml", "../../deploy/compose/gateway/edgeflow.yaml"} {
 		if _, err := Load(path); err != nil {
 			t.Errorf("%s: %v", path, err)
 		}
