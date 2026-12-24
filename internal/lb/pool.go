@@ -3,6 +3,7 @@ package lb
 import (
 	"errors"
 	"hash/fnv"
+	"net/http"
 	"net/url"
 	"sort"
 	"strings"
@@ -31,6 +32,7 @@ type Pool struct {
 	ID         string
 	Strategy   string
 	HashHeader string
+	Transport  *http.Transport
 	targets    []*Target
 	byID       map[string]*Target
 	mu         sync.Mutex
@@ -40,6 +42,11 @@ type Pool struct {
 
 func NewPool(cfg config.BackendPoolConfig) (*Pool, error) {
 	p := &Pool{ID: cfg.ID, Strategy: cfg.Strategy, HashHeader: cfg.ConsistentHashHeader, byID: map[string]*Target{}}
+	transport, err := newTransport(cfg)
+	if err != nil {
+		return nil, err
+	}
+	p.Transport = transport
 	for _, tc := range cfg.Targets {
 		u, err := url.Parse(tc.URL)
 		if err != nil {

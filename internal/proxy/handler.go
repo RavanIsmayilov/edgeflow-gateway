@@ -4,11 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"io"
 	"log/slog"
+	"math"
+	mathrand "math/rand/v2"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -30,7 +31,7 @@ type Runtime interface {
 	Auth() *auth.Manager
 	Limits() *limit.Registry
 	Pool(id string) *lb.Pool
-	Circuit(id string) *state.Circuit
+	Circuit(routeID string) *state.Circuit
 	Metrics() *metrics.Metrics
 	Logger() *slog.Logger
 }
@@ -44,6 +45,13 @@ type statusWriter struct {
 	status int
 	bytes  int64
 }
+
+type readCloser struct {
+	io.Reader
+	io.Closer
+}
+
+var errRetryStatus = errors.New("upstream returned a retryable status")
 
 func New(rt Runtime) *Handler {
 	return &Handler{rt: rt}
@@ -92,8 +100,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	circuitID := route.CircuitBreakerPolicy
-	circuit := h.rt.Circuit(circuitID)
+	circuit := h.rt.Circuit(route.ID)
 	if circuit != nil && !circuit.Allow() {
 		http.Error(sw, "upstream unavailable", http.StatusServiceUnavailable)
 		sw.status = http.StatusServiceUnavailable
@@ -112,12 +119,19 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			limit = 1 << 20
 		}
 		body, lastErr = io.ReadAll(io.LimitReader(r.Body, limit+1))
-		if lastErr != nil || int64(len(body)) > limit {
+		if lastErr != nil {
+			http.Error(sw, "request body too large or unreadable", http.StatusRequestEntityTooLarge)
+			return
+		}
+		if int64(len(body)) > limit {
+			// Too large to replay: send it once, including the part already read.
 			attempts = 1
+			r.Body = readCloser{io.MultiReader(bytes.NewReader(body), r.Body), r.Body}
+			body = nil
 		}
 	}
 	ctx := r.Context()
-	if route.Timeout > 0 {
+	if route.Timeout > 0 && !(route.WebSocket && r.Header.Get("Upgrade") != "") {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, route.Timeout)
 		defer cancel()
@@ -127,11 +141,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			r.Body = io.NopCloser(bytes.NewReader(body))
 		}
 		req := r.WithContext(ctx)
-		lastStatus, lastErr = h.proxyOnce(sw, req, route, id, attempt)
+		lastStatus, lastErr = h.proxyOnce(sw, req, route, id, attempt, attempts)
 		if !shouldRetry(r, cfg, route, attempt, attempts, lastStatus, lastErr) {
 			break
 		}
 		h.rt.Metrics().Retries.WithLabelValues(route.ID).Inc()
+		select {
+		case <-time.After(retryDelay(cfg.Retries[route.RetryPolicy], attempt)):
+		case <-ctx.Done():
+		}
 	}
 	if circuit != nil {
 		circuit.Observe(lastErr == nil && lastStatus < 500)
@@ -143,7 +161,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *Handler) proxyOnce(w *statusWriter, r *http.Request, route config.RouteConfig, id *auth.Identity, attempt int) (int, error) {
+func (h *Handler) proxyOnce(w *statusWriter, r *http.Request, route config.RouteConfig, id *auth.Identity, attempt, attempts int) (int, error) {
 	pool := h.rt.Pool(route.BackendPool)
 	if pool == nil {
 		return http.StatusBadGateway, errors.New("pool missing")
@@ -161,19 +179,30 @@ func (h *Handler) proxyOnce(w *statusWriter, r *http.Request, route config.Route
 	poolCfg := h.rt.Compiled().Pools[route.BackendPool]
 	var proxyErr error
 	proxy := &httputil.ReverseProxy{
-		Transport: transportFor(poolCfg),
+		Transport: pool.Transport,
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL = joinURL(target.URL, rewritePath(pr.In.URL.Path, route))
 			pr.Out.URL.RawQuery = pr.In.URL.RawQuery
-			pr.Out.Host = target.URL.Host
+			upgrade := pr.Out.Header.Get("Upgrade")
 			pr.Out.Header = pr.In.Header.Clone()
 			removeHop(pr.Out.Header)
+			if route.WebSocket && upgrade != "" {
+				pr.Out.Header.Set("Connection", "Upgrade")
+				pr.Out.Header.Set("Upgrade", upgrade)
+			}
 			AppendForwarded(pr.Out, ClientIP(pr.In, h.rt.Compiled()))
+			pr.Out.Host = target.URL.Host
 			auth.ForwardIdentityHeaders(pr.Out.Header, id, h.rt.Compiled().Config.Auth.JWT.ForwardClaims)
 			applyRequestHeaders(pr.Out.Header, h.rt.Compiled(), route)
 		},
 		ModifyResponse: func(resp *http.Response) error {
-			removeHop(resp.Header)
+			// Nothing has reached the client yet, so this response can still be dropped.
+			if shouldRetry(r, h.rt.Compiled(), route, attempt, attempts, resp.StatusCode, nil) {
+				return errRetryStatus
+			}
+			if resp.StatusCode != http.StatusSwitchingProtocols {
+				removeHop(resp.Header)
+			}
 			applyResponseHeaders(resp.Header, h.rt.Compiled(), route)
 			w.status = resp.StatusCode
 			if route.ResponseBodyLimit > 0 && resp.ContentLength > route.ResponseBodyLimit {
@@ -189,25 +218,6 @@ func (h *Handler) proxyOnce(w *statusWriter, r *http.Request, route config.Route
 	proxy.ServeHTTP(w, r)
 	h.rt.Metrics().UpstreamDuration.WithLabelValues(route.ID, target.ID).Observe(time.Since(start).Seconds())
 	return w.status, proxyErr
-}
-
-func transportFor(p config.BackendPoolConfig) http.RoundTripper {
-	dialer := &net.Dialer{Timeout: p.DialTimeout}
-	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
-	if p.TLS.ServerName != "" {
-		tlsCfg.ServerName = p.TLS.ServerName
-	}
-	return &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
-		DialContext:           dialer.DialContext,
-		MaxIdleConns:          p.MaxIdleConnections,
-		MaxIdleConnsPerHost:   p.MaxIdleConnections,
-		MaxConnsPerHost:       p.MaxConnectionsPerHost,
-		IdleConnTimeout:       p.IdleConnectionTimeout,
-		TLSHandshakeTimeout:   p.TLSHandshakeTimeout,
-		ResponseHeaderTimeout: p.ResponseHeaderTimeout,
-		TLSClientConfig:       tlsCfg,
-	}
 }
 
 func Match(r *http.Request, routes []config.RouteConfig) (config.RouteConfig, bool) {
@@ -283,6 +293,9 @@ func shouldRetry(r *http.Request, cfg *config.Compiled, route config.RouteConfig
 			return false
 		}
 	}
+	if errors.Is(err, errRetryStatus) {
+		return true
+	}
 	if err != nil {
 		return p.RetryTransportErrors && !errors.Is(err, context.Canceled)
 	}
@@ -292,6 +305,17 @@ func shouldRetry(r *http.Request, cfg *config.Compiled, route config.RouteConfig
 		}
 	}
 	return false
+}
+
+func retryDelay(p config.RetryPolicyConfig, attempt int) time.Duration {
+	d := time.Duration(float64(p.InitialDelay) * math.Pow(p.Multiplier, float64(attempt-1)))
+	if p.MaxDelay > 0 && d > p.MaxDelay {
+		d = p.MaxDelay
+	}
+	if p.Jitter > 0 {
+		d += mathrand.N(p.Jitter)
+	}
+	return d
 }
 
 func safeMethod(m string) bool {
@@ -419,6 +443,11 @@ func stringIn(xs []string, v string) bool {
 func (w *statusWriter) WriteHeader(status int) {
 	w.status = status
 	w.ResponseWriter.WriteHeader(status)
+}
+
+// Unwrap lets http.ResponseController reach Flush and Hijack.
+func (w *statusWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
 }
 
 func (w *statusWriter) Write(b []byte) (int, error) {
