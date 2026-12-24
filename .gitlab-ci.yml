@@ -1,0 +1,70 @@
+# The same checks as .github/workflows/ci.yml, plus a push to the GitLab registry.
+stages: [test, image, publish]
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+.go:
+  stage: test
+  image: golang:1.27
+  variables:
+    GOPATH: $CI_PROJECT_DIR/.go
+  cache:
+    key: { files: [go.sum] }
+    paths: [.go/pkg/mod/]
+
+go-test:
+  extends: .go
+  script:
+    - test -z "$(gofmt -l cmd internal)"
+    - go vet ./cmd/... ./internal/...
+    - go test -race -coverprofile=coverage.out ./cmd/... ./internal/...
+    - go tool cover -func=coverage.out | tail -1
+  coverage: '/total:.*?(\d+\.\d+)%/'
+
+vulnerabilities:
+  extends: .go
+  script:
+    - go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./cmd/... ./internal/...
+
+scripts:
+  stage: test
+  image: python:3.14-alpine
+  script:
+    - pip install --quiet shellcheck-py
+    - shellcheck scripts/*.sh
+    - python3 scripts/test_netdiag.py
+
+.docker:
+  image: docker:28
+  services: [docker:28-dind]
+  variables:
+    DOCKER_TLS_CERTDIR: /certs
+    IMAGE: $CI_REGISTRY_IMAGE:sha-$CI_COMMIT_SHA
+
+end-to-end:
+  extends: .docker
+  stage: image
+  variables:
+    # The lab runs inside the dind service, which the job reaches as "docker".
+    BIND_ADDRESS: 0.0.0.0
+    GATEWAY_HOST: docker
+  script:
+    - apk add --no-cache bash curl openssl python3
+    - scripts/lab.sh up
+    - scripts/lab.sh smoke
+    - >
+      docker run --rm --volume /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.77.0
+      image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 edgeflow-gateway:lab
+
+publish:
+  extends: .docker
+  stage: publish
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" -u "$CI_REGISTRY_USER" --password-stdin
+    - docker build --tag "$IMAGE" .
+    - docker push "$IMAGE"
