@@ -29,8 +29,8 @@ type Circuit struct {
 }
 
 type event struct {
-	at      time.Time
-	failed  bool
+	at     time.Time
+	failed bool
 }
 
 func NewCircuit(id string, cfg config.CircuitBreakerConfig, log *slog.Logger) *Circuit {
@@ -101,9 +101,9 @@ func (c *Circuit) Snapshot() map[string]any {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return map[string]any{
-		"id": c.id,
-		"state": string(c.state),
-		"events": len(c.events),
+		"id":               c.id,
+		"state":            string(c.state),
+		"events":           len(c.events),
 		"half_open_probes": c.probes,
 	}
 }

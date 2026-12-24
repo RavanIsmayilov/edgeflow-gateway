@@ -50,13 +50,13 @@ func Parse(b []byte) (*Compiled, error) {
 		cfg.ShutdownTimeout = 15 * time.Second
 	}
 	c := &Compiled{
-		Config: cfg,
-		Pools: map[string]BackendPoolConfig{},
+		Config:     cfg,
+		Pools:      map[string]BackendPoolConfig{},
 		RateLimits: map[string]RateLimitConfig{},
-		Retries: map[string]RetryPolicyConfig{},
-		Circuits: map[string]CircuitBreakerConfig{},
-		Headers: map[string]HeaderPolicyConfig{},
-		CORS: map[string]CORSConfig{},
+		Retries:    map[string]RetryPolicyConfig{},
+		Circuits:   map[string]CircuitBreakerConfig{},
+		Headers:    map[string]HeaderPolicyConfig{},
+		CORS:       map[string]CORSConfig{},
 		TrustedIPs: map[string]struct{}{},
 	}
 	if err := c.validate(); err != nil {

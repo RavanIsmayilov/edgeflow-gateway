@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
@@ -27,25 +28,25 @@ import (
 )
 
 type Gateway struct {
-	path string
-	log *slog.Logger
-	mu sync.Mutex
-	current atomic.Value
-	version atomic.Int64
+	path     string
+	log      *slog.Logger
+	mu       sync.Mutex
+	current  atomic.Value
+	version  atomic.Int64
 	reloadMu sync.Mutex
-	public *http.Server
-	admin *http.Server
+	public   *http.Server
+	admin    *http.Server
 }
 
 type Snapshot struct {
 	compiled *config.Compiled
-	auth *auth.Manager
-	limits *limit.Registry
-	pools map[string]*lb.Pool
+	auth     *auth.Manager
+	limits   *limit.Registry
+	pools    map[string]*lb.Pool
 	circuits map[string]*state.Circuit
-	health *health.Manager
-	metrics *metrics.Metrics
-	log *slog.Logger
+	health   *health.Manager
+	metrics  *metrics.Metrics
+	log      *slog.Logger
 }
 
 func New(path string, log *slog.Logger) (*Gateway, error) {
@@ -63,29 +64,33 @@ func (g *Gateway) Run(ctx context.Context) error {
 	s := g.snapshot()
 	cfg := s.compiled.Config
 	g.public = &http.Server{
-		Addr: cfg.Public.Address,
-		Handler: proxy.New(s),
+		Addr:              cfg.Public.Address,
+		Handler:           g.publicHandler(),
 		ReadHeaderTimeout: cfg.Public.ReadHeaderTimeout,
-		ReadTimeout: cfg.Public.ReadTimeout,
-		WriteTimeout: cfg.Public.WriteTimeout,
-		IdleTimeout: cfg.Public.IdleTimeout,
-		MaxHeaderBytes: cfg.Public.MaxHeaderBytes,
+		ReadTimeout:       cfg.Public.ReadTimeout,
+		WriteTimeout:      cfg.Public.WriteTimeout,
+		IdleTimeout:       cfg.Public.IdleTimeout,
+		MaxHeaderBytes:    cfg.Public.MaxHeaderBytes,
 	}
 	if cfg.Admin.Enabled {
 		g.admin = &http.Server{
-			Addr: cfg.Admin.Address,
-			Handler: g.adminHandler(),
+			Addr:              cfg.Admin.Address,
+			Handler:           g.adminHandler(),
 			ReadHeaderTimeout: 5 * time.Second,
-			ReadTimeout: 10 * time.Second,
-			WriteTimeout: 10 * time.Second,
-			IdleTimeout: 30 * time.Second,
-			MaxHeaderBytes: 1 << 20,
+			ReadTimeout:       10 * time.Second,
+			WriteTimeout:      10 * time.Second,
+			IdleTimeout:       30 * time.Second,
+			MaxHeaderBytes:    1 << 20,
 		}
 		go func() {
+			var err error
 			if cfg.Admin.TLS.Enabled {
-				_ = g.admin.ListenAndServeTLS(cfg.Admin.TLS.CertFile, cfg.Admin.TLS.KeyFile)
+				err = g.admin.ListenAndServeTLS(cfg.Admin.TLS.CertFile, cfg.Admin.TLS.KeyFile)
 			} else {
-				_ = g.admin.ListenAndServe()
+				err = g.admin.ListenAndServe()
+			}
+			if !errors.Is(err, http.ErrServerClosed) {
+				g.log.Error("admin listener failed", "address", cfg.Admin.Address, "error", err)
 			}
 		}()
 	}
@@ -104,7 +109,9 @@ func (g *Gateway) Run(ctx context.Context) error {
 			}
 		}
 	}()
+	drained := make(chan struct{})
 	go func() {
+		defer close(drained)
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 		defer cancel()
@@ -115,10 +122,24 @@ func (g *Gateway) Run(ctx context.Context) error {
 		g.snapshot().health.Stop()
 		g.snapshot().limits.Stop()
 	}()
+	var err error
 	if cfg.Public.TLS.Enabled {
-		return g.public.ListenAndServeTLS(cfg.Public.TLS.CertFile, cfg.Public.TLS.KeyFile)
+		err = g.public.ListenAndServeTLS(cfg.Public.TLS.CertFile, cfg.Public.TLS.KeyFile)
+	} else {
+		err = g.public.ListenAndServe()
 	}
-	return g.public.ListenAndServe()
+	// ListenAndServe returns as soon as Shutdown starts, so wait for open requests.
+	if errors.Is(err, http.ErrServerClosed) {
+		<-drained
+	}
+	return err
+}
+
+// publicHandler reads the active snapshot on every request so that a reload reaches live traffic.
+func (g *Gateway) publicHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxy.New(g.snapshot()).ServeHTTP(w, r)
+	})
 }
 
 func (g *Gateway) Reload() error {
@@ -131,11 +152,15 @@ func (g *Gateway) Reload() error {
 		g.log.Error("configuration reload failed", "error", err)
 		return err
 	}
+	next.metrics = old.metrics
 	old.health.Stop()
 	next.health = health.Start(next.compiled, next.pools, g.log)
 	g.current.Store(next)
 	g.version.Add(1)
 	old.limits.Stop()
+	for _, p := range old.pools {
+		p.Transport.CloseIdleConnections()
+	}
 	old.metrics.Reloads.WithLabelValues("success").Inc()
 	g.log.Info("configuration reload succeeded", "version", g.version.Load())
 	return nil
@@ -172,7 +197,7 @@ func buildNoHealth(path string, log *slog.Logger) (*Snapshot, error) {
 			continue
 		}
 		key := route.CircuitBreakerPolicy + ":" + route.ID
-		s.circuits[key] = state.NewCircuit(key, c.Circuits[route.CircuitBreakerPolicy], log)
+		s.circuits[route.ID] = state.NewCircuit(key, c.Circuits[route.CircuitBreakerPolicy], log)
 	}
 	return s, nil
 }
@@ -197,13 +222,8 @@ func (s *Snapshot) Pool(id string) *lb.Pool {
 	return s.pools[id]
 }
 
-func (s *Snapshot) Circuit(id string) *state.Circuit {
-	for _, c := range s.circuits {
-		if c != nil && len(id) > 0 && stringsHasCircuit(c, id) {
-			return c
-		}
-	}
-	return nil
+func (s *Snapshot) Circuit(routeID string) *state.Circuit {
+	return s.circuits[routeID]
 }
 
 func (s *Snapshot) Metrics() *metrics.Metrics {
@@ -214,18 +234,12 @@ func (s *Snapshot) Logger() *slog.Logger {
 	return s.log
 }
 
-func stringsHasCircuit(c *state.Circuit, id string) bool {
-	snap := c.Snapshot()
-	cid, _ := snap["id"].(string)
-	return len(cid) >= len(id) && cid[:len(id)] == id
-}
-
 func (g *Gateway) Status() map[string]any {
 	s := g.snapshot()
 	return map[string]any{
-		"version": g.version.Load(),
-		"routes": len(s.compiled.Routes),
-		"pools": len(s.pools),
+		"version":     g.version.Load(),
+		"routes":      len(s.compiled.Routes),
+		"pools":       len(s.pools),
 		"state_scope": "in_process_per_replica",
 	}
 }
@@ -234,7 +248,9 @@ func (g *Gateway) adminAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cfg := g.snapshot().compiled.Config.Admin
 		r.Body = http.MaxBytesReader(w, r.Body, cfg.MaxRequestBytes)
-		if cfg.TokenHash != "" {
+		// Container and load balancer probes cannot send a token.
+		probe := r.Method == http.MethodGet && (r.URL.Path == "/health" || r.URL.Path == "/ready")
+		if cfg.TokenHash != "" && !probe {
 			token := stringsTrimBearer(r.Header.Get("Authorization"))
 			if token == "" {
 				token = r.Header.Get("X-EdgeFlow-Admin-Token")

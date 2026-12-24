@@ -17,7 +17,7 @@ import (
 
 type Manager struct {
 	cancel context.CancelFunc
-	done chan struct{}
+	done   chan struct{}
 }
 
 func Start(c *config.Compiled, pools map[string]*lb.Pool, log *slog.Logger) *Manager {
@@ -32,11 +32,15 @@ func Start(c *config.Compiled, pools map[string]*lb.Pool, log *slog.Logger) *Man
 		if p == nil {
 			continue
 		}
+		// Health checks must not wait for a connection slot used by client traffic.
+		transport := p.Transport.Clone()
+		transport.MaxConnsPerHost = 0
+		client := &http.Client{Timeout: pcfg.HealthCheck.Timeout, Transport: transport}
 		for _, target := range p.Targets() {
 			wg.Add(1)
 			go func(poolCfg config.BackendPoolConfig, t *lb.Target) {
 				defer wg.Done()
-				loop(ctx, poolCfg, t, log)
+				loop(ctx, poolCfg, t, client, log)
 			}(pcfg, target)
 		}
 	}
@@ -55,9 +59,8 @@ func (m *Manager) Stop() {
 	<-m.done
 }
 
-func loop(ctx context.Context, pcfg config.BackendPoolConfig, target *lb.Target, log *slog.Logger) {
+func loop(ctx context.Context, pcfg config.BackendPoolConfig, target *lb.Target, client *http.Client, log *slog.Logger) {
 	hc := pcfg.HealthCheck
-	client := &http.Client{Timeout: hc.Timeout}
 	check := func() {
 		checkCtx, cancel := context.WithTimeout(ctx, hc.Timeout)
 		defer cancel()

@@ -55,6 +55,13 @@ func main() {
 		},
 	})
 	root.AddCommand(&cobra.Command{
+		Use:   "health",
+		Short: "Exit with an error when the admin listener is not healthy",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return adminGet(adminURL+"/health", token)
+		},
+	})
+	root.AddCommand(&cobra.Command{
 		Use: "reload",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return adminPost(adminURL+"/reload", token)
@@ -72,7 +79,7 @@ func main() {
 		},
 	})
 	root.AddCommand(&cobra.Command{
-		Use: "keyhash [key]",
+		Use:  "keyhash [key]",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sum := sha256.Sum256([]byte(args[0]))
