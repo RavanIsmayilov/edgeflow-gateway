@@ -146,6 +146,8 @@ edgeflowctl keyhash "your-secret"
 
 The admin listener is independent from public traffic and requires a bearer token or `X-EdgeFlow-Admin-Token` header. Only `GET /health` and `GET /ready` work without a token, so that probes can use them.
 
+Traffic numbers cover up to the last 15 minutes, and the gateway keeps the last 500 requests, the last 200 that failed or were retried, and the last 200 events. They live in memory, survive a reload and are lost on a restart. Query strings are never stored.
+
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
 | `GET` | `/health` | Admin server health |
@@ -155,7 +157,13 @@ The admin listener is independent from public traffic and requires a bearer toke
 | `GET` | `/routes` | Compiled routes |
 | `GET` | `/pools` | Backend pool state |
 | `GET` | `/targets` | Individual target state |
-| `GET` | `/circuits` | Circuit breaker state |
+| `GET` | `/circuits` | Circuit breaker state per route |
+| `GET` | `/policies` | Rate limit, retry and circuit breaker settings |
+| `GET` | `/traffic?window=60` | Request rate, errors and latency per route and target |
+| `GET` | `/traffic/series?window=900&step=10` | The same numbers over time |
+| `GET` | `/requests?route=&problems=&slower_than=&after=&limit=` | Recent requests, newest first |
+| `GET` | `/requests/{id}` | One request with every step it went through |
+| `GET` | `/events` | Target, circuit, rate limit and reload events |
 | `GET` | `/rate-limits` | Rate limiter state |
 | `GET` | `/metrics-summary` | Metrics endpoint information |
 | `GET` | `/metrics` | Prometheus metrics |
@@ -177,6 +185,7 @@ internal/limit      In-memory rate limiting
 internal/metrics    Prometheus instrumentation
 internal/proxy      Routing and reverse proxy behavior
 internal/state      Circuit breaker state machine
+internal/traffic    Live traffic numbers, request traces and events
 deploy/compose      Local lab configuration
 scripts             Lab, smoke test and network diagnosis
 examples            Example configuration

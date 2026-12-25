@@ -63,14 +63,23 @@ func (r *Registry) Allow(policy config.RateLimitConfig, identity string) (bool, 
 	return allowed, policy.RejectionStatus, remaining
 }
 
-func (r *Registry) Snapshot() map[string]any {
+func (r *Registry) Tracked() map[string]int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	byPolicy := map[string]int{}
+	out := map[string]int{}
 	for _, e := range r.items {
-		byPolicy[e.cfg.ID]++
+		out[e.cfg.ID]++
 	}
-	return map[string]any{"tracked_identities": len(r.items), "policies": byPolicy}
+	return out
+}
+
+func (r *Registry) Snapshot() map[string]any {
+	policies := r.Tracked()
+	total := 0
+	for _, n := range policies {
+		total += n
+	}
+	return map[string]any{"tracked_identities": total, "policies": policies}
 }
 
 func (r *Registry) cleanup() {

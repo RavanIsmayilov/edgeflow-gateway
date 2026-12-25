@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -25,6 +26,7 @@ import (
 	"edgeflow-gateway/internal/metrics"
 	"edgeflow-gateway/internal/proxy"
 	"edgeflow-gateway/internal/state"
+	"edgeflow-gateway/internal/traffic"
 )
 
 type Gateway struct {
@@ -46,12 +48,13 @@ type Snapshot struct {
 	circuits map[string]*state.Circuit
 	health   *health.Manager
 	metrics  *metrics.Metrics
+	traffic  *traffic.Recorder
 	log      *slog.Logger
 }
 
 func New(path string, log *slog.Logger) (*Gateway, error) {
 	g := &Gateway{path: path, log: log}
-	s, err := build(path, log)
+	s, err := build(path, log, traffic.NewRecorder())
 	if err != nil {
 		return nil, err
 	}
@@ -146,15 +149,16 @@ func (g *Gateway) Reload() error {
 	g.reloadMu.Lock()
 	defer g.reloadMu.Unlock()
 	old := g.snapshot()
-	next, err := buildNoHealth(g.path, g.log)
+	next, err := buildNoHealth(g.path, g.log, old.traffic)
 	if err != nil {
 		old.metrics.Reloads.WithLabelValues("failure").Inc()
+		old.traffic.Emit(traffic.Event{Kind: traffic.ReloadFailed, Detail: err.Error()})
 		g.log.Error("configuration reload failed", "error", err)
 		return err
 	}
 	next.metrics = old.metrics
 	old.health.Stop()
-	next.health = health.Start(next.compiled, next.pools, g.log)
+	next.health = health.Start(next.compiled, next.pools, g.log, next.traffic)
 	g.current.Store(next)
 	g.version.Add(1)
 	old.limits.Stop()
@@ -162,20 +166,21 @@ func (g *Gateway) Reload() error {
 		p.Transport.CloseIdleConnections()
 	}
 	old.metrics.Reloads.WithLabelValues("success").Inc()
+	old.traffic.Emit(traffic.Event{Kind: traffic.ReloadSucceeded, Detail: strconv.FormatInt(g.version.Load(), 10)})
 	g.log.Info("configuration reload succeeded", "version", g.version.Load())
 	return nil
 }
 
-func build(path string, log *slog.Logger) (*Snapshot, error) {
-	s, err := buildNoHealth(path, log)
+func build(path string, log *slog.Logger, recorder *traffic.Recorder) (*Snapshot, error) {
+	s, err := buildNoHealth(path, log, recorder)
 	if err != nil {
 		return nil, err
 	}
-	s.health = health.Start(s.compiled, s.pools, log)
+	s.health = health.Start(s.compiled, s.pools, log, recorder)
 	return s, nil
 }
 
-func buildNoHealth(path string, log *slog.Logger) (*Snapshot, error) {
+func buildNoHealth(path string, log *slog.Logger, recorder *traffic.Recorder) (*Snapshot, error) {
 	c, err := config.Load(path)
 	if err != nil {
 		return nil, err
@@ -184,7 +189,7 @@ func buildNoHealth(path string, log *slog.Logger) (*Snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Snapshot{compiled: c, auth: am, limits: limit.NewRegistry(), pools: map[string]*lb.Pool{}, circuits: map[string]*state.Circuit{}, metrics: metrics.New(), log: log}
+	s := &Snapshot{compiled: c, auth: am, limits: limit.NewRegistry(), pools: map[string]*lb.Pool{}, circuits: map[string]*state.Circuit{}, metrics: metrics.New(), traffic: recorder, log: log}
 	for _, pcfg := range c.Pools {
 		p, err := lb.NewPool(pcfg)
 		if err != nil {
@@ -197,7 +202,7 @@ func buildNoHealth(path string, log *slog.Logger) (*Snapshot, error) {
 			continue
 		}
 		key := route.CircuitBreakerPolicy + ":" + route.ID
-		s.circuits[route.ID] = state.NewCircuit(key, c.Circuits[route.CircuitBreakerPolicy], log)
+		s.circuits[route.ID] = state.NewCircuit(key, c.Circuits[route.CircuitBreakerPolicy], log, circuitEvents(recorder, route.ID))
 	}
 	return s, nil
 }
@@ -228,6 +233,10 @@ func (s *Snapshot) Circuit(routeID string) *state.Circuit {
 
 func (s *Snapshot) Metrics() *metrics.Metrics {
 	return s.metrics
+}
+
+func (s *Snapshot) Traffic() *traffic.Recorder {
+	return s.traffic
 }
 
 func (s *Snapshot) Logger() *slog.Logger {

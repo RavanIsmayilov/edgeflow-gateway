@@ -1,0 +1,63 @@
+environment: development
+public:
+  address: "127.0.0.1:8080"
+admin:
+  enabled: true
+  address: "127.0.0.1:9090"
+  token_hash: "${EDGEFLOW_ADMIN_TOKEN_HASH}"
+shutdown_timeout: 5s
+backend_pools:
+  - id: catalog
+    strategy: round_robin
+    max_idle_connections: 64
+    dial_timeout: 1s
+    targets:
+      - {id: catalog-1, url: "http://127.0.0.1:7101", enabled: true}
+      - {id: catalog-2, url: "http://127.0.0.1:7102", enabled: true}
+      - {id: catalog-3, url: "http://127.0.0.1:7103", enabled: true}
+    health_check: {enabled: true, path: /health, interval: 2s, timeout: 1s, consecutive_failures: 3}
+  - id: search
+    strategy: least_active
+    max_idle_connections: 64
+    dial_timeout: 1s
+    targets:
+      - {id: search-1, url: "http://127.0.0.1:7201", enabled: true}
+      - {id: search-2, url: "http://127.0.0.1:7202", enabled: true}
+    health_check: {enabled: true, path: /health, interval: 2s, timeout: 1s, consecutive_failures: 3}
+  - id: orders
+    strategy: round_robin
+    max_idle_connections: 64
+    dial_timeout: 1s
+    targets:
+      - {id: orders-1, url: "http://127.0.0.1:7301", enabled: true}
+      - {id: orders-2, url: "http://127.0.0.1:7302", enabled: true}
+    health_check: {enabled: true, path: /health, interval: 2s, timeout: 1s, consecutive_failures: 3}
+  - id: accounts
+    strategy: round_robin
+    max_idle_connections: 64
+    dial_timeout: 1s
+    targets:
+      - {id: accounts-1, url: "http://127.0.0.1:7401", enabled: true}
+      - {id: accounts-2, url: "http://127.0.0.1:7402", enabled: true}
+    health_check: {enabled: true, path: /health, interval: 2s, timeout: 1s, consecutive_failures: 3}
+  - id: payments
+    strategy: round_robin
+    max_idle_connections: 64
+    dial_timeout: 1s
+    targets:
+      - {id: payments-1, url: "http://127.0.0.1:7501", enabled: true}
+      - {id: payments-2, url: "http://127.0.0.1:7502", enabled: true}
+    health_check: {enabled: true, path: /health, interval: 2s, timeout: 1s, consecutive_failures: 3}
+routes:
+  - {id: catalog, enabled: true, path_prefix: /catalog, priority: 50, backend_pool: catalog, timeout: 5s, rate_limit_policy: visitors, retry_policy: standard, circuit_breaker_policy: default}
+  - {id: search, enabled: true, path_prefix: /search, priority: 40, backend_pool: search, timeout: 5s, rate_limit_policy: searching, retry_policy: standard, circuit_breaker_policy: default}
+  - {id: orders, enabled: true, path_prefix: /orders, priority: 30, backend_pool: orders, timeout: 5s, rate_limit_policy: visitors, retry_policy: standard, circuit_breaker_policy: default}
+  - {id: accounts, enabled: true, path_prefix: /accounts, priority: 20, backend_pool: accounts, timeout: 5s, rate_limit_policy: visitors, retry_policy: standard, circuit_breaker_policy: default}
+  - {id: payments, enabled: true, path_prefix: /payments, priority: 10, backend_pool: payments, timeout: 5s, rate_limit_policy: visitors, retry_policy: standard, circuit_breaker_policy: default}
+rate_limits:
+  - {id: visitors, scope: client_ip, requests_per_second: 200, burst: 400}
+  - {id: searching, scope: client_ip, requests_per_second: 28, burst: 40}
+retry_policies:
+  - {id: standard, max_attempts: 3, initial_delay: 50ms, max_delay: 500ms, retry_statuses: [502, 503, 504], retry_transport_errors: true}
+circuit_breakers:
+  - {id: default, minimum_request_volume: 10, failure_threshold: 0.5, observation_window: 30s, open_duration: 10s}
