@@ -1,0 +1,58 @@
+@import "tailwindcss";
+@import "@fontsource-variable/geist";
+
+@theme {
+  --font-sans: "Geist Variable", system-ui, sans-serif;
+  --color-*: initial;
+  --color-white: #ffffff;
+  --color-ink: #0d253d;
+  --color-soft: #273951;
+  --color-mute: #5b6b84;
+  --color-line: #e3e8ee;
+  --color-field: #a8c3de;
+  --color-wash: #f6f9fc;
+  --color-accent: #533afd;
+  --color-accent-deep: #4434d4;
+  --color-accent-wash: #eeebff;
+  --color-danger: #c4124b;
+  --color-danger-wash: #ffeaf0;
+  --color-warn: #8a4b00;
+  --color-route-1: #533afd;
+  --color-route-2: #f96bee;
+  --color-route-3: #ff8a3d;
+  --color-route-4: #11b5c9;
+  --color-route-5: #9b6829;
+  --color-route-other: #8593a8;
+  --shadow-sheet: 0 30px 60px -20px rgb(0 55 112 / 0.28), 0 10px 24px -12px rgb(0 55 112 / 0.2);
+  --animate-flow: flow 1.6s linear infinite;
+
+  @keyframes flow {
+    to {
+      stroke-dashoffset: -40;
+    }
+  }
+}
+
+@layer base {
+  body {
+    @apply bg-white font-sans text-[15px] font-light text-ink antialiased;
+  }
+
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-accent;
+  }
+
+  button:not(:disabled),
+  [role="option"] {
+    cursor: pointer;
+  }
+}
+
+@utility mesh {
+  background:
+    radial-gradient(42% 90% at 8% 0%, #ffb27a 0%, transparent 100%),
+    radial-gradient(36% 95% at 44% -10%, #f9a6ee 0%, transparent 100%),
+    radial-gradient(44% 110% at 80% -5%, #9d92ff 0%, transparent 100%),
+    radial-gradient(34% 90% at 100% 70%, #ff8fb3 0%, transparent 100%),
+    linear-gradient(#f9dfc4, #f7e6d6);
+}

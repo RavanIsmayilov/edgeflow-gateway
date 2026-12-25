@@ -28,16 +28,33 @@ jobs:
       - run: python3 scripts/test_netdiag.py
       - run: shellcheck scripts/*.sh
 
+  console:
+    name: Console lint, tests and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - run: npm audit --audit-level=high
+
   image:
     name: Image scan and end-to-end test
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    needs: test
+    needs: [test, console]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: scripts/lab.sh up
       - run: scripts/lab.sh smoke
-      - name: Scan the image
-        run: >
-          docker run --rm --volume /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.77.0
-          image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 edgeflow-gateway:lab
+      - name: Scan the images
+        run: |
+          for image in edgeflow-gateway:lab edgeflow-console:lab; do
+            docker run --rm --volume /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.77.0 \
+              image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$image"
+          done

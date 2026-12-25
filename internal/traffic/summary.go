@@ -58,6 +58,7 @@ func (r *Recorder) Series(window, step time.Duration) map[string][]Point {
 	width := int64(step / time.Second)
 	count := int64(window / step)
 	end := r.now().Unix() / width * width
+	count = min(count, (end-r.started.Unix())/width)
 	out := map[string][]Point{}
 	for i := range count {
 		from := end - (count-i)*width

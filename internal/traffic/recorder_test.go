@@ -85,6 +85,7 @@ func TestQuantileStaysCloseToTheRealValue(t *testing.T) {
 
 func TestSeriesHasOnePointPerStep(t *testing.T) {
 	r, c := newTestRecorder()
+	c.advance(30 * time.Second)
 	r.Record(answered("api", "a", 200, 1))
 	c.advance(30 * time.Second)
 	points := r.Series(time.Minute, 10*time.Second)["api"]
@@ -93,6 +94,18 @@ func TestSeriesHasOnePointPerStep(t *testing.T) {
 	}
 	if points[3].RequestsPerSecond != 0.1 || points[4].RequestsPerSecond != 0 {
 		t.Fatalf("the request is in the wrong step: %+v", points)
+	}
+}
+
+func TestSeriesStartsWithTheGateway(t *testing.T) {
+	r, c := newTestRecorder()
+	r.Record(answered("api", "a", 200, 1))
+	if got := r.Series(time.Minute, 10*time.Second); len(got) != 0 {
+		t.Fatalf("got points before the first step ended: %+v", got)
+	}
+	c.advance(20 * time.Second)
+	if n := len(r.Series(time.Minute, 10*time.Second)["api"]); n != 2 {
+		t.Fatalf("got %d points after two steps, want 2", n)
 	}
 }
 
