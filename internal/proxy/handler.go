@@ -24,6 +24,7 @@ import (
 	"edgeflow-gateway/internal/limit"
 	"edgeflow-gateway/internal/metrics"
 	"edgeflow-gateway/internal/state"
+	"edgeflow-gateway/internal/traffic"
 )
 
 type Runtime interface {
@@ -33,6 +34,7 @@ type Runtime interface {
 	Pool(id string) *lb.Pool
 	Circuit(routeID string) *state.Circuit
 	Metrics() *metrics.Metrics
+	Traffic() *traffic.Recorder
 	Logger() *slog.Logger
 }
 
@@ -62,17 +64,21 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	cfg := h.rt.Compiled()
 	route, ok := Match(r, cfg.Routes)
 	if !ok {
+		h.rt.Traffic().RecordUnmatched()
 		http.NotFound(w, r)
 		return
 	}
 	requestID := requestID(r)
 	r.Header.Set("X-Request-ID", requestID)
 	sw := &statusWriter{ResponseWriter: w, status: 200}
+	trace := h.rt.Traffic().Begin(traffic.Request{RequestID: requestID, StartedAt: start, Route: route.ID, Pool: route.BackendPool, Method: r.Method, Path: path.Clean(r.URL.Path)})
 	defer func() {
+		trace.End(sw.status)
 		h.rt.Metrics().Observe(route.ID, r.Method, sw.status, start)
 		h.rt.Logger().Info("request completed", "request_id", requestID, "route", route.ID, "method", r.Method, "path", path.Clean(r.URL.Path), "status", sw.status, "duration", time.Since(start).String())
 	}()
 	if route.CORSPolicy != "" && h.handleCORS(sw, r, cfg.CORS[route.CORSPolicy]) {
+		trace.Step(traffic.Step{Stage: traffic.StageCORS, Outcome: traffic.Passed, Detail: route.CORSPolicy})
 		return
 	}
 	if route.RequestBodyLimit > 0 {
@@ -81,10 +87,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	id, err := h.rt.Auth().Authenticate(r, route.ID, route.AuthPolicy)
 	if err != nil {
 		h.rt.Metrics().AuthFailures.WithLabelValues(route.ID).Inc()
+		trace.Step(traffic.Step{Stage: traffic.StageAuth, Outcome: traffic.Refused, Detail: route.AuthPolicy})
 		http.Error(sw, "authentication failed", http.StatusUnauthorized)
 		sw.status = http.StatusUnauthorized
 		return
 	}
+	trace.Step(traffic.Step{Stage: traffic.StageAuth, Outcome: traffic.Passed, Detail: id.Type})
 	if route.RateLimitPolicy != "" {
 		policy := cfg.RateLimits[route.RateLimitPolicy]
 		identity := rateIdentity(policy.Scope, id, route.ID, ClientIP(r, cfg))
@@ -95,16 +103,23 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if !allowed {
 			h.rt.Metrics().RateRejected.WithLabelValues(policy.ID).Inc()
+			trace.Step(traffic.Step{Stage: traffic.StageLimit, Outcome: traffic.Refused, Detail: policy.ID})
+			h.rt.Traffic().EmitOncePerMinute(traffic.Event{Kind: traffic.LimitReached, Route: route.ID, Detail: policy.ID})
 			http.Error(sw, "rate limit exceeded", status)
 			sw.status = status
 			return
 		}
+		trace.Step(traffic.Step{Stage: traffic.StageLimit, Outcome: traffic.Passed, Detail: policy.ID})
 	}
 	circuit := h.rt.Circuit(route.ID)
 	if circuit != nil && !circuit.Allow() {
+		trace.Step(traffic.Step{Stage: traffic.StageCircuit, Outcome: traffic.Refused, Detail: string(circuit.State())})
 		http.Error(sw, "upstream unavailable", http.StatusServiceUnavailable)
 		sw.status = http.StatusServiceUnavailable
 		return
+	}
+	if circuit != nil {
+		trace.Step(traffic.Step{Stage: traffic.StageCircuit, Outcome: traffic.Passed, Detail: string(circuit.State())})
 	}
 	attempts := 1
 	if route.RetryPolicy != "" {
@@ -120,6 +135,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		body, lastErr = io.ReadAll(io.LimitReader(r.Body, limit+1))
 		if lastErr != nil {
+			trace.Step(traffic.Step{Stage: traffic.StageBody, Outcome: traffic.Refused})
 			http.Error(sw, "request body too large or unreadable", http.StatusRequestEntityTooLarge)
 			return
 		}
@@ -141,7 +157,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			r.Body = io.NopCloser(bytes.NewReader(body))
 		}
 		req := r.WithContext(ctx)
-		lastStatus, lastErr = h.proxyOnce(sw, req, route, id, attempt, attempts)
+		var step traffic.Step
+		lastStatus, step, lastErr = h.proxyOnce(sw, req, route, id, attempt, attempts)
+		trace.Step(step)
 		if !shouldRetry(r, cfg, route, attempt, attempts, lastStatus, lastErr) {
 			break
 		}
@@ -150,9 +168,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case <-time.After(retryDelay(cfg.Retries[route.RetryPolicy], attempt)):
 		case <-ctx.Done():
 		}
+		trace.Step(traffic.Step{Stage: traffic.StageWait, Outcome: traffic.Passed})
 	}
 	if circuit != nil {
 		circuit.Observe(lastErr == nil && lastStatus < 500)
+	}
+	if errors.Is(lastErr, context.Canceled) {
+		sw.status = statusClientClosed
 	}
 	if lastErr != nil && !errors.Is(lastErr, context.Canceled) {
 		h.rt.Metrics().ProxyErrors.WithLabelValues(route.ID, "upstream").Inc()
@@ -161,10 +183,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *Handler) proxyOnce(w *statusWriter, r *http.Request, route config.RouteConfig, id *auth.Identity, attempt, attempts int) (int, error) {
+func (h *Handler) proxyOnce(w *statusWriter, r *http.Request, route config.RouteConfig, id *auth.Identity, attempt, attempts int) (int, traffic.Step, error) {
 	pool := h.rt.Pool(route.BackendPool)
 	if pool == nil {
-		return http.StatusBadGateway, errors.New("pool missing")
+		return http.StatusBadGateway, noTarget("pool_missing"), errors.New("pool missing")
 	}
 	key := ""
 	if pool.HashHeader != "" {
@@ -172,12 +194,13 @@ func (h *Handler) proxyOnce(w *statusWriter, r *http.Request, route config.Route
 	}
 	target, err := pool.Select(key)
 	if err != nil {
-		return http.StatusServiceUnavailable, err
+		return http.StatusServiceUnavailable, noTarget("no_healthy_target"), err
 	}
 	defer target.Dec()
 	start := time.Now()
 	poolCfg := h.rt.Compiled().Pools[route.BackendPool]
 	var proxyErr error
+	var upstreamStatus int
 	proxy := &httputil.ReverseProxy{
 		Transport: pool.Transport,
 		Rewrite: func(pr *httputil.ProxyRequest) {
@@ -196,6 +219,7 @@ func (h *Handler) proxyOnce(w *statusWriter, r *http.Request, route config.Route
 			applyRequestHeaders(pr.Out.Header, h.rt.Compiled(), route)
 		},
 		ModifyResponse: func(resp *http.Response) error {
+			upstreamStatus = resp.StatusCode
 			// Nothing has reached the client yet, so this response can still be dropped.
 			if shouldRetry(r, h.rt.Compiled(), route, attempt, attempts, resp.StatusCode, nil) {
 				return errRetryStatus
@@ -217,7 +241,7 @@ func (h *Handler) proxyOnce(w *statusWriter, r *http.Request, route config.Route
 	}
 	proxy.ServeHTTP(w, r)
 	h.rt.Metrics().UpstreamDuration.WithLabelValues(route.ID, target.ID).Observe(time.Since(start).Seconds())
-	return w.status, proxyErr
+	return w.status, attemptStep(target.ID, upstreamStatus, proxyErr), proxyErr
 }
 
 func Match(r *http.Request, routes []config.RouteConfig) (config.RouteConfig, bool) {

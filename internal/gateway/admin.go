@@ -4,6 +4,8 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+
+	"edgeflow-gateway/internal/traffic"
 )
 
 func (g *Gateway) adminHandler() http.Handler {
@@ -63,14 +65,13 @@ func (g *Gateway) adminHandler() http.Handler {
 		}
 		writeJSON(w, out)
 	})
-	r.Get("/circuits", func(w http.ResponseWriter, r *http.Request) {
-		s := g.snapshot()
-		out := []map[string]any{}
-		for _, c := range s.circuits {
-			out = append(out, c.Snapshot())
-		}
-		writeJSON(w, out)
-	})
+	r.Get("/circuits", g.listCircuits)
+	r.Get("/policies", g.listPolicies)
+	r.Get("/traffic", g.showTraffic)
+	r.Get("/traffic/series", g.showSeries)
+	r.Get("/requests", g.listRequests)
+	r.Get("/requests/{id}", g.showRequest)
+	r.Get("/events", g.listEvents)
 	r.Get("/rate-limits", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, g.snapshot().limits.Snapshot())
 	})
@@ -87,37 +88,28 @@ func (g *Gateway) adminHandler() http.Handler {
 		}
 		writeJSON(w, map[string]any{"reloaded": true, "version": g.version.Load()})
 	})
-	r.Post("/drain/{pool}/{target}", func(w http.ResponseWriter, r *http.Request) {
-		poolID := chi.URLParam(r, "pool")
-		targetID := chi.URLParam(r, "target")
-		p := g.snapshot().pools[poolID]
-		if p == nil {
-			http.NotFound(w, r)
-			return
-		}
-		t, ok := p.Target(targetID)
-		if !ok {
-			http.NotFound(w, r)
-			return
-		}
-		t.SetDraining(true)
-		writeJSON(w, t.Snapshot())
-	})
-	r.Post("/reactivate/{pool}/{target}", func(w http.ResponseWriter, r *http.Request) {
-		poolID := chi.URLParam(r, "pool")
-		targetID := chi.URLParam(r, "target")
-		p := g.snapshot().pools[poolID]
-		if p == nil {
-			http.NotFound(w, r)
-			return
-		}
-		t, ok := p.Target(targetID)
-		if !ok {
-			http.NotFound(w, r)
-			return
-		}
-		t.SetDraining(false)
-		writeJSON(w, t.Snapshot())
-	})
+	r.Post("/drain/{pool}/{target}", g.setDraining(true, traffic.TargetDrained))
+	r.Post("/reactivate/{pool}/{target}", g.setDraining(false, traffic.TargetReactivated))
 	return r
+}
+
+func (g *Gateway) setDraining(draining bool, kind traffic.EventKind) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s := g.snapshot()
+		poolID := chi.URLParam(r, "pool")
+		p := s.pools[poolID]
+		if p == nil {
+			http.NotFound(w, r)
+			return
+		}
+		t, ok := p.Target(chi.URLParam(r, "target"))
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		if t.SetDraining(draining) {
+			s.traffic.Emit(traffic.Event{Kind: kind, Pool: poolID, Target: t.ID})
+		}
+		writeJSON(w, t.Snapshot())
+	}
 }

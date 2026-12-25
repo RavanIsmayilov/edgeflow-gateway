@@ -29,6 +29,17 @@ vulnerabilities:
   script:
     - go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./cmd/... ./internal/...
 
+console:
+  stage: test
+  image: node:24-alpine
+  script:
+    - cd frontend
+    - npm ci
+    - npm run lint
+    - npm test
+    - npm run build
+    - npm audit --audit-level=high
+
 scripts:
   stage: test
   image: python:3.14-alpine
@@ -55,9 +66,11 @@ end-to-end:
     - apk add --no-cache bash curl openssl python3
     - scripts/lab.sh up
     - scripts/lab.sh smoke
-    - >
-      docker run --rm --volume /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.77.0
-      image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 edgeflow-gateway:lab
+    - |
+      for image in edgeflow-gateway:lab edgeflow-console:lab; do
+        docker run --rm --volume /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.77.0 \
+          image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$image"
+      done
 
 publish:
   extends: .docker

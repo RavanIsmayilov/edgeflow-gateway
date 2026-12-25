@@ -173,28 +173,26 @@ func (t *Target) Healthy() bool {
 	return t.healthy.Load()
 }
 
-func (t *Target) SetHealth(healthy bool, result string) {
-	t.healthy.Store(healthy)
-	t.last.Store(result)
+func (t *Target) Draining() bool {
+	return t.draining.Load()
 }
 
-func (t *Target) MarkSuccess(result string) {
+func (t *Target) MarkSuccess(result string) bool {
 	t.success.Add(1)
 	t.failure.Store(0)
-	t.SetHealth(true, result)
+	t.last.Store(result)
+	return !t.healthy.Swap(true)
 }
 
-func (t *Target) MarkFailure(result string, threshold int) {
+func (t *Target) MarkFailure(result string, threshold int) bool {
 	n := t.failure.Add(1)
 	t.success.Store(0)
 	t.last.Store(result)
-	if int(n) >= threshold {
-		t.healthy.Store(false)
-	}
+	return int(n) >= threshold && t.healthy.Swap(false)
 }
 
-func (t *Target) SetDraining(v bool) {
-	t.draining.Store(v)
+func (t *Target) SetDraining(v bool) bool {
+	return t.draining.Swap(v) != v
 }
 
 func (t *Target) Inc() {

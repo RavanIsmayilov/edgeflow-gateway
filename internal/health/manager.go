@@ -13,6 +13,7 @@ import (
 
 	"edgeflow-gateway/internal/config"
 	"edgeflow-gateway/internal/lb"
+	"edgeflow-gateway/internal/traffic"
 )
 
 type Manager struct {
@@ -20,7 +21,7 @@ type Manager struct {
 	done   chan struct{}
 }
 
-func Start(c *config.Compiled, pools map[string]*lb.Pool, log *slog.Logger) *Manager {
+func Start(c *config.Compiled, pools map[string]*lb.Pool, log *slog.Logger, events *traffic.Recorder) *Manager {
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Manager{cancel: cancel, done: make(chan struct{})}
 	var wg sync.WaitGroup
@@ -40,7 +41,7 @@ func Start(c *config.Compiled, pools map[string]*lb.Pool, log *slog.Logger) *Man
 			wg.Add(1)
 			go func(poolCfg config.BackendPoolConfig, t *lb.Target) {
 				defer wg.Done()
-				loop(ctx, poolCfg, t, client, log)
+				loop(ctx, poolCfg, t, client, log, events)
 			}(pcfg, target)
 		}
 	}
@@ -59,8 +60,13 @@ func (m *Manager) Stop() {
 	<-m.done
 }
 
-func loop(ctx context.Context, pcfg config.BackendPoolConfig, target *lb.Target, client *http.Client, log *slog.Logger) {
+func loop(ctx context.Context, pcfg config.BackendPoolConfig, target *lb.Target, client *http.Client, log *slog.Logger, events *traffic.Recorder) {
 	hc := pcfg.HealthCheck
+	failed := func(reason string) {
+		if target.MarkFailure(reason, hc.ConsecutiveFailures) {
+			events.Emit(traffic.Event{Kind: traffic.TargetDown, Pool: pcfg.ID, Target: target.ID, Detail: reason})
+		}
+	}
 	check := func() {
 		checkCtx, cancel := context.WithTimeout(ctx, hc.Timeout)
 		defer cancel()
@@ -68,7 +74,7 @@ func loop(ctx context.Context, pcfg config.BackendPoolConfig, target *lb.Target,
 		u.Path = path.Join(target.URL.Path, hc.Path)
 		req, err := http.NewRequestWithContext(checkCtx, hc.Method, u.String(), nil)
 		if err != nil {
-			target.MarkFailure("request build failed", hc.ConsecutiveFailures)
+			failed("request build failed")
 			return
 		}
 		for k, v := range hc.ProtectedHeaders {
@@ -76,7 +82,10 @@ func loop(ctx context.Context, pcfg config.BackendPoolConfig, target *lb.Target,
 		}
 		resp, err := client.Do(req)
 		if err != nil {
-			target.MarkFailure("transport failed", hc.ConsecutiveFailures)
+			if ctx.Err() != nil {
+				return
+			}
+			failed("transport failed")
 			log.Warn("target health check failed", "pool", pcfg.ID, "target", target.ID, "error", "transport")
 			return
 		}
@@ -93,10 +102,12 @@ func loop(ctx context.Context, pcfg config.BackendPoolConfig, target *lb.Target,
 			ok = strings.Contains(string(body), hc.BodyContains)
 		}
 		if ok {
-			target.MarkSuccess("ok")
+			if target.MarkSuccess("ok") {
+				events.Emit(traffic.Event{Kind: traffic.TargetUp, Pool: pcfg.ID, Target: target.ID})
+			}
 			log.Info("target health check succeeded", "pool", pcfg.ID, "target", target.ID)
 		} else {
-			target.MarkFailure("unexpected response", hc.ConsecutiveFailures)
+			failed("unexpected response")
 			log.Warn("target health check failed", "pool", pcfg.ID, "target", target.ID, "status", resp.StatusCode)
 		}
 	}

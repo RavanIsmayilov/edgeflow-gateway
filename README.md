@@ -78,6 +78,23 @@ The default configuration exposes public traffic on `:8080`, the admin API on `1
 curl http://localhost:8080/api/health
 ```
 
+## Console
+
+The console shows the traffic flowing from visitors to servers, every step of a request, server health and the active limits. It reads the admin API and asks for the admin token.
+
+A demo with simulated traffic runs at [edgeflow-gateway.vercel.app](https://edgeflow-gateway.vercel.app).
+
+To see it with a real gateway, start the example shop. It runs 11 small servers, sends traffic to them and breaks one from time to time:
+
+```bash
+export EDGEFLOW_ADMIN_TOKEN_HASH="$(go run ./cmd/edgeflowctl keyhash demo-token)"
+go run ./examples/shop &
+go run ./cmd/edgeflow --config examples/shop/edgeflow.yaml &
+cd frontend && npm ci && npm run dev
+```
+
+Open http://localhost:5173 and sign in with `demo-token`. The console is built with React, TypeScript, Vite, Tailwind CSS and TanStack Query and Router.
+
 ## Local Lab
 
 The lab runs the gateway with TLS in front of two TLS backends. It needs Docker, OpenSSL and Python 3.
@@ -91,6 +108,7 @@ scripts/lab.sh down
 ```text
 client --TLS--> gateway :8443 --TLS--> app-1, app-2   (internal network, Docker DNS)
                 gateway :9090 = admin API and metrics (token)
+browser --HTTP--> console :8090 --> gateway :9090
 ```
 
 When a request fails, `scripts/netdiag.py URL` tells whether DNS, TCP, TLS or HTTP is broken.
@@ -146,6 +164,8 @@ edgeflowctl keyhash "your-secret"
 
 The admin listener is independent from public traffic and requires a bearer token or `X-EdgeFlow-Admin-Token` header. Only `GET /health` and `GET /ready` work without a token, so that probes can use them.
 
+Traffic numbers cover up to the last 15 minutes, and the gateway keeps the last 500 requests, the last 200 that failed or were retried, and the last 200 events. They live in memory, survive a reload and are lost on a restart. Query strings are never stored.
+
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
 | `GET` | `/health` | Admin server health |
@@ -155,7 +175,13 @@ The admin listener is independent from public traffic and requires a bearer toke
 | `GET` | `/routes` | Compiled routes |
 | `GET` | `/pools` | Backend pool state |
 | `GET` | `/targets` | Individual target state |
-| `GET` | `/circuits` | Circuit breaker state |
+| `GET` | `/circuits` | Circuit breaker state per route |
+| `GET` | `/policies` | Rate limit, retry and circuit breaker settings |
+| `GET` | `/traffic?window=60` | Request rate, errors and latency per route and target |
+| `GET` | `/traffic/series?window=900&step=10` | The same numbers over time |
+| `GET` | `/requests?route=&problems=&slower_than=&after=&limit=` | Recent requests, newest first |
+| `GET` | `/requests/{id}` | One request with every step it went through |
+| `GET` | `/events` | Target, circuit, rate limit and reload events |
 | `GET` | `/rate-limits` | Rate limiter state |
 | `GET` | `/metrics-summary` | Metrics endpoint information |
 | `GET` | `/metrics` | Prometheus metrics |
@@ -177,9 +203,11 @@ internal/limit      In-memory rate limiting
 internal/metrics    Prometheus instrumentation
 internal/proxy      Routing and reverse proxy behavior
 internal/state      Circuit breaker state machine
+internal/traffic    Live traffic numbers, request traces and events
+frontend            Console
 deploy/compose      Local lab configuration
 scripts             Lab, smoke test and network diagnosis
-examples            Example configuration
+examples            Example configuration and a demo shop
 ```
 
 ## Runtime State

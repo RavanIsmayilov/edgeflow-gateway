@@ -42,6 +42,10 @@ pass "rate limit answers 429"
 [ "$(curl --silent --output /dev/null --write-out '%{http_code}' "http://$connect:9090/routes")" = 401 ] || fail "admin API is open"
 pass "admin API needs the token"
 
+curl --silent --fail --max-time 5 "http://$connect:8090/requests" | grep -q '<div id="root">' || fail "console page"
+admin "http://$connect:8090/api/traffic" | grep -q '"routes":\[{' || fail "console cannot reach the admin API"
+pass "console serves its pages and reaches the admin API"
+
 docker compose stop --timeout 1 app-1 >/dev/null 2>&1
 for _ in $(seq 20); do [ "$(code /)" = 200 ] || fail "a request failed while app-1 was down"; done
 wait_for healthy 1 || fail "health check did not exclude app-1"

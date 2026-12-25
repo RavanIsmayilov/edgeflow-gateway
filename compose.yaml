@@ -19,6 +19,19 @@ services:
     stop_grace_period: 20s
     restart: unless-stopped
 
+  console:
+    build: ./frontend
+    image: edgeflow-console:lab
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:8090:8080"
+    networks: [edge]
+    depends_on: [gateway]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
   app-1: &app
     image: nginx:1.29-alpine
     hostname: app-1

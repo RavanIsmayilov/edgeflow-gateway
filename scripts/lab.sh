@@ -46,6 +46,7 @@ case "${1:-}" in
     make_token
     docker compose up --build --detach --wait
     echo "ready: curl --cacert $certs/ca.crt https://$host:8443/"
+    echo "console: http://localhost:8090 (the token is in .env)"
     ;;
   smoke) exec scripts/smoke.sh ;;
   down) docker compose down --volumes ;;

@@ -1,6 +1,7 @@
 package state
 
 import (
+	"context"
 	"log/slog"
 	"sync"
 	"time"
@@ -26,6 +27,16 @@ type Circuit struct {
 	probes   int
 	success  int
 	log      *slog.Logger
+	onChange func(CircuitState)
+}
+
+type CircuitSnapshot struct {
+	ID             string       `json:"id"`
+	State          CircuitState `json:"state"`
+	Events         int          `json:"events"`
+	Failures       int          `json:"failures"`
+	HalfOpenProbes int          `json:"half_open_probes"`
+	RetryInMS      int64        `json:"retry_in_ms"`
 }
 
 type event struct {
@@ -33,8 +44,8 @@ type event struct {
 	failed bool
 }
 
-func NewCircuit(id string, cfg config.CircuitBreakerConfig, log *slog.Logger) *Circuit {
-	return &Circuit{id: id, cfg: cfg, state: Closed, log: log}
+func NewCircuit(id string, cfg config.CircuitBreakerConfig, log *slog.Logger, onChange func(CircuitState)) *Circuit {
+	return &Circuit{id: id, cfg: cfg, state: Closed, log: log, onChange: onChange}
 }
 
 func (c *Circuit) Allow() bool {
@@ -42,10 +53,9 @@ func (c *Circuit) Allow() bool {
 	defer c.mu.Unlock()
 	now := time.Now()
 	if c.state == Open && now.Sub(c.openedAt) >= c.cfg.OpenDuration {
-		c.state = HalfOpen
 		c.probes = 0
 		c.success = 0
-		c.log.Info("circuit state changed", "circuit", c.id, "state", c.state)
+		c.moveTo(HalfOpen)
 	}
 	if c.state == Open {
 		return false
@@ -67,11 +77,10 @@ func (c *Circuit) Observe(ok bool) {
 		if ok {
 			c.success++
 			if c.success >= c.cfg.SuccessesRequired {
-				c.state = Closed
 				c.events = nil
 				c.probes = 0
 				c.success = 0
-				c.log.Info("circuit state changed", "circuit", c.id, "state", c.state)
+				c.moveTo(Closed)
 			}
 			return
 		}
@@ -86,26 +95,21 @@ func (c *Circuit) Observe(ok bool) {
 	if len(c.events) < c.cfg.MinimumRequestVolume {
 		return
 	}
-	failures := 0
-	for _, e := range c.events {
-		if e.failed {
-			failures++
-		}
-	}
-	if float64(failures)/float64(len(c.events)) >= c.cfg.FailureThreshold {
+	if float64(c.failures())/float64(len(c.events)) >= c.cfg.FailureThreshold {
 		c.open(now)
 	}
 }
 
-func (c *Circuit) Snapshot() map[string]any {
+func (c *Circuit) Snapshot() CircuitSnapshot {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return map[string]any{
-		"id":               c.id,
-		"state":            string(c.state),
-		"events":           len(c.events),
-		"half_open_probes": c.probes,
+	now := time.Now()
+	c.compact(now)
+	out := CircuitSnapshot{ID: c.id, State: c.state, Events: len(c.events), Failures: c.failures(), HalfOpenProbes: c.probes}
+	if c.state == Open {
+		out.RetryInMS = max(c.cfg.OpenDuration-now.Sub(c.openedAt), 0).Milliseconds()
 	}
+	return out
 }
 
 func (c *Circuit) State() CircuitState {
@@ -115,12 +119,31 @@ func (c *Circuit) State() CircuitState {
 }
 
 func (c *Circuit) open(now time.Time) {
-	c.state = Open
 	c.openedAt = now
 	c.probes = 0
 	c.success = 0
 	c.events = nil
-	c.log.Warn("circuit state changed", "circuit", c.id, "state", c.state)
+	c.moveTo(Open)
+}
+
+func (c *Circuit) moveTo(next CircuitState) {
+	c.state = next
+	level := slog.LevelInfo
+	if next == Open {
+		level = slog.LevelWarn
+	}
+	c.log.Log(context.Background(), level, "circuit state changed", "circuit", c.id, "state", next)
+	c.onChange(next)
+}
+
+func (c *Circuit) failures() int {
+	n := 0
+	for _, e := range c.events {
+		if e.failed {
+			n++
+		}
+	}
+	return n
 }
 
 func (c *Circuit) compact(now time.Time) {
